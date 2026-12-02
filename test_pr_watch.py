@@ -120,6 +120,57 @@ def main():
     check("--help: exit 0 + usage, no config read",
           r.returncode == 0 and "--digest" in r.stdout and "heartbeat" not in r.stdout)
 
+    # 8. emoji labels must not crash the tick when stdout is a legacy code page
+    #    (Windows / redirected output). Stub snapshot so #1 gains an emoji label.
+    emoji_label = "\U0001F41B bug"
+    json.dump({"authors": ["me"], "grave_days": 3, "alert_cmd": "", "prs": [
+        {"repo": "o/r", "number": 1},
+        {"repo": "o/r", "number": 2},
+    ]}, open(cfg_path, "w"))
+    os.makedirs(state, exist_ok=True)
+    base_snap = {
+        "kind": "pr", "state": "open", "merged": False, "head_sha": "abc",
+        "title": "t", "created_at": iso(20), "labels": ["plain"],
+        "issue_comments": [], "review_comments": [], "reviews": [],
+        "ci_checks": {}, "_health": "ok",
+    }
+    for n in (1, 2):
+        json.dump(base_snap, open(os.path.join(state, "o__r-%d.json" % n), "w"))
+    driver = os.path.join(tmp, "tick_emoji.py")
+    open(driver, "w").write("""
+import sys
+sys.path.insert(0, %r)
+import pr_watch as pw
+EMOJI = %r
+
+def fake_snapshot(repo, number):
+    # Keep "plain" and add the emoji so the tick emits one "label added" event.
+    labels = sorted([EMOJI, "plain"]) if number == 1 else ["plain"]
+    return {
+        "kind": "pr", "state": "open", "merged": False, "head_sha": "abc",
+        "title": "t", "created_at": "2020-01-01T00:00:00Z",
+        "labels": labels,
+        "issue_comments": [], "review_comments": [], "reviews": [],
+        "ci_checks": {},
+    }
+
+pw.snapshot = fake_snapshot
+pw.cmd_sync = lambda *a, **k: 0
+sys.argv = ["pr_watch.py"]
+raise SystemExit(pw.main())
+""" % (HERE, emoji_label))
+    env_cp = dict(env, PYTHONIOENCODING="cp1252")
+    r = subprocess.run([sys.executable, driver], capture_output=True, env=env_cp,
+                       cwd=tempfile.gettempdir())
+    out = (r.stdout or b"").decode("cp1252", errors="replace")
+    err = (r.stderr or b"").decode("cp1252", errors="replace")
+    snap1 = json.load(open(os.path.join(state, "o__r-1.json")))
+    check("cp1252 emoji tick: exit 0 + heartbeat visits both",
+          r.returncode == 0 and "heartbeat ok prs=2/2 events=1" in out
+          and "UnicodeEncodeError" not in err)
+    check("cp1252 emoji tick: snapshot saved with new label",
+          emoji_label in snap1.get("labels", []))
+
     shutil.rmtree(tmp, ignore_errors=True)
     print("\n%d checks, %d failed" % (total[0], len(fails)))
     return 1 if fails else 0

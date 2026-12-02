@@ -453,6 +453,14 @@ KNOWN_FLAGS = {"--dry-run", "--add", "--digest", "--sync", "--note", "--send",
 
 
 def main():
+    # Windows / redirected stdout often uses a legacy code page (cp1252). Label and
+    # CI names can contain emoji; without replace, print() raises UnicodeEncodeError
+    # mid-tick and neither the alert nor the new snapshot is saved.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except Exception:
+            pass
     argv = sys.argv[1:]
     if "--help" in argv or "-h" in argv:
         print(USAGE)
