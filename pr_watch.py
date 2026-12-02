@@ -313,7 +313,9 @@ def cmd_add(argv):
         have.add((repo, num))
         added += 1
         print("+ %s#%s" % (repo, num))
-    if added:
+    if added and "--dry-run" in args:
+        print("dry-run: not saved")
+    elif added:
         save_config(path, cfg)
         print("ledger: %s (%d positions)" % (path, len(load_config(path)["prs"])))
     return 0
@@ -426,8 +428,11 @@ def cmd_digest(argv):
     text += block("graves (silent > %dd — no more bumps)" % grave_days, graves)
     text += block("closed", closed)
     print(text)
-    if "--send" in argv and not send_alert(cfg, text):
-        return 3
+    if "--send" in argv:
+        if "--dry-run" in argv:
+            print("dry-run: digest NOT sent")
+        elif not send_alert(cfg, text):
+            return 3
     return 0
 
 
