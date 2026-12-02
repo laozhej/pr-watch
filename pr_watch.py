@@ -367,7 +367,7 @@ def cmd_digest(argv):
     exactly the loss this ledger exists to prevent."""
     path = resolve_config()
     cfg = load_config(path)
-    ours = set(cfg.get("authors") or [])
+    ours = {author.lower() for author in cfg.get("authors") or []}
     grave_days = int(cfg.get("grave_days", 3))
     now = time.time()
     moved, ball_them, ball_us, closed, graves = [], [], [], [], []
@@ -401,7 +401,7 @@ def cmd_digest(argv):
                 pass
         if st.get("state") == "closed":
             closed.append((repo, num, "MERGED" if st.get("merged") else "closed"))
-        elif last_user and last_user not in ours and not last_user.endswith("[bot]"):
+        elif last_user and last_user.lower() not in ours and not last_user.endswith("[bot]"):
             ball_us.append((repo, num,
                             "last word by %s (%s) — THE BALL IS WITH YOU" % (last_user, age)))
         elif days is not None and days > grave_days:
