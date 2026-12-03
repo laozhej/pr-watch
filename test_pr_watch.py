@@ -2,6 +2,7 @@
 """Offline tests for pr_watch.py — no network, no gh. Run: python3 test_pr_watch.py"""
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -36,6 +37,10 @@ def main():
             fails.append(name)
 
     # 1. --add parses PR and issue urls, dedupes, survives a missing config file
+    r = run(["--add", "https://github.com/o/r/pull/1", "--dry-run"], env)
+    check("add dry-run: missing config is not created",
+          r.returncode == 0 and not os.path.exists(cfg_path)
+          and "+ o/r#1" in r.stdout and "dry-run: not saved" in r.stdout)
     r = run(["--add", "https://github.com/o/r/pull/1",
              "https://github.com/o/r/issues/2", "not-a-url"], env)
     cfg = json.load(open(cfg_path))
@@ -44,6 +49,11 @@ def main():
     r = run(["--add", "https://github.com/o/r/pull/1"], env)
     check("add: idempotent", "already in ledger" in r.stdout
           and len(json.load(open(cfg_path))["prs"]) == 2)
+    before = open(cfg_path, "rb").read()
+    r = run(["--add", "https://github.com/o/r/issues/3", "--dry-run"], env)
+    check("add dry-run: existing config stays byte-identical",
+          r.returncode == 0 and open(cfg_path, "rb").read() == before
+          and "+ o/r#3" in r.stdout and "dry-run: not saved" in r.stdout)
 
     # 2. digest classification: ball-with-us / graves / waiting / closed / bots
     cfg = {"authors": ["me", "OtherAuthor"], "grave_days": 3, "prs": [
@@ -90,6 +100,31 @@ def main():
     import pr_watch as pwmod
     check("state path: a-b/c != a/b-c",
           pwmod.state_path("a-b/c", 1) != pwmod.state_path("a/b-c", 1))
+
+    # 2c. --digest --send must honor --dry-run.
+    # The alert command is a local script only: no real delivery or network.
+    marker = os.path.join(tmp, "alert.txt")
+    alert_script = os.path.join(tmp, "alert.py")
+    open(alert_script, "w").write(
+        'import sys\n'
+        'with open(sys.argv[1], "w", encoding="utf-8") as f:\n'
+        '    f.write(sys.stdin.read())\n')
+    cmd = [sys.executable, alert_script, marker]
+    cfg["alert_cmd"] = (subprocess.list2cmdline(cmd) if os.name == "nt"
+                        else " ".join(shlex.quote(arg) for arg in cmd))
+    json.dump(cfg, open(cfg_path, "w"))
+    r = run(["--digest", "--send", "--dry-run"], env)
+    check("digest dry-run: alert command is not run",
+          r.returncode == 0 and not os.path.exists(marker))
+    check("digest dry-run: digest and unsent notice are printed",
+          "positions in the ledger" in r.stdout and "dry-run: digest NOT sent" in r.stdout)
+    if os.path.exists(marker):
+        os.remove(marker)
+    r = run(["--digest", "--send"], env)
+    check("digest send: alert command still receives the digest",
+          r.returncode == 0 and os.path.isfile(marker)
+          and "positions in the ledger" in open(marker, encoding="utf-8").read())
+    cfg.pop("alert_cmd")
 
     # 3. break it on purpose: corrupt config
     open(cfg_path, "w").write("{ not json")
