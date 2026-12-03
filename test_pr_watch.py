@@ -46,13 +46,15 @@ def main():
           and len(json.load(open(cfg_path))["prs"]) == 2)
 
     # 2. digest classification: ball-with-us / graves / waiting / closed / bots
-    cfg = {"authors": ["me"], "grave_days": 3, "prs": [
+    cfg = {"authors": ["me", "OtherAuthor"], "grave_days": 3, "prs": [
         {"repo": "o/r", "number": 1},   # stranger wrote last -> ball with us
         {"repo": "o/r", "number": 2},   # we wrote last, 10d silence -> grave
         {"repo": "o/r", "number": 3},   # we wrote last, 1d silence -> waiting
         {"repo": "o/r", "number": 4},   # closed+merged
         {"repo": "o/r", "number": 5},   # bot wrote last, fresh -> NOT ball with us
         {"repo": "o/r", "number": 6},   # no snapshot -> ball with us (run a tick)
+        {"repo": "o/r", "number": 7},   # mixed-case config, lowercase comment -> waiting
+        {"repo": "o/r", "number": 8},   # lowercase config, mixed-case comment -> waiting
     ]}
     json.dump(cfg, open(cfg_path, "w"))
     os.makedirs(state, exist_ok=True)
@@ -62,6 +64,8 @@ def main():
         3: {"state": "open", "issue_comments": [{"id": 1, "user": "me", "at": iso(1)}]},
         4: {"state": "closed", "merged": True, "issue_comments": []},
         5: {"state": "open", "issue_comments": [{"id": 1, "user": "ci[bot]", "at": iso(0)}]},
+        7: {"state": "open", "issue_comments": [{"id": 1, "user": "otherauthor", "at": iso(1)}]},
+        8: {"state": "open", "review_comments": [{"id": 1, "user": "Me", "at": iso(1)}]},
     }
     for n, s in snaps.items():
         s.setdefault("created_at", iso(20))
@@ -74,6 +78,13 @@ def main():
     check("digest: merged -> closed", "o/r#4 — MERGED" in out)
     check("digest: bot last != ball with us", "o/r#5 — last word" not in out)
     check("digest: no snapshot -> flagged", "o/r#6 — no snapshot" in out)
+    waiting = out.split("waiting on them", 1)[1].split("\n\n", 1)[0]
+    check("digest: mixed-case configured author -> waiting",
+          "o/r#7 — silent 1d" in waiting and "o/r#7 — last word" not in out)
+    check("digest: mixed-case comment author -> waiting",
+          "o/r#8 — silent 1d" in waiting and "o/r#8 — last word" not in out)
+    check("digest: displayed author keeps original case",
+          "o/r#8 — activity 1d ago by Me" in out)
 
     # 2b. state filename collision regression: a-b/c vs a/b-c must differ
     import pr_watch as pwmod
